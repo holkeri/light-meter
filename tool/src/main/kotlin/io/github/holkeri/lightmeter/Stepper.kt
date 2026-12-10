@@ -53,10 +53,16 @@ fun VerticalStepper(
 ) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         IconButton(LightIcons.UP, height = 3f, description = upDescription) { onStep(1) }
-        LightText(text = label, variant = LightTextVariant.Superfine)
-        LightText(text = value, variant = LightTextVariant.Subheading)
+        LabelledValue(label, value)
         IconButton(LightIcons.DOWN, height = 3f, description = downDescription) { onStep(-1) }
     }
+}
+
+/** A small [label] above its [value]. */
+@Composable
+fun LabelledValue(label: String, value: String) {
+    LightText(text = label, variant = LightTextVariant.Superfine)
+    LightText(text = value, variant = LightTextVariant.Subheading)
 }
 
 /** An icon with a touch target five grid units wide and [height] tall. */

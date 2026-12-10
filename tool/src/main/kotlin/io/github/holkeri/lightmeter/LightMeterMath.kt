@@ -1,21 +1,20 @@
 package io.github.holkeri.lightmeter
 
 import kotlin.math.abs
-import kotlin.math.ln
-import kotlin.math.pow
+import kotlin.math.log2
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
- * Exposure math. The camera's auto-exposure is reduced to EV100 = log2(N² / t) -
- * log2(iso / 100), plus a per-device correction ([DEFAULT_CAMERA_CORRECTION_THIRDS]); then
- * EV(iso) = EV100 + log2(iso / 100), and the exposure equation N²/t = 2^EV.
+ * Exposure math, in stops. Each setting has a position on its [StopScale]: aperture
+ * log2(N²), shutter log2(1/t) and ISO log2(iso / 100). The camera's auto-exposure gives
+ * EV100 = aperture + shutter - ISO, plus a per-device correction
+ * ([DEFAULT_CAMERA_CORRECTION_THIRDS]); at the chosen ISO, EV = EV100 + ISO = aperture + shutter.
  */
 object LightMeterMath {
 
     val ISO_VALUES = listOf(
-        25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250,
-        320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200,
+        25.0, 32.0, 40.0, 50.0, 64.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0,
+        320.0, 400.0, 500.0, 640.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3200.0,
     )
 
     val APERTURES = listOf(1.2, 1.4, 1.8, 2.0, 2.8, 4.0, 5.6, 8.0, 11.0, 16.0, 22.0, 32.0)
@@ -53,12 +52,12 @@ object LightMeterMath {
     }
 
     /**
-     * A row of standard values for the tuner readout. [positions] are in stops along the
-     * scale, increasing as the setting lets in less light (faster shutter, smaller
-     * aperture), so more light is to the left.
+     * A setting's standard values, picked by index. [positions] are in stops, increasing as
+     * the setting lets in less light (faster shutter, smaller aperture) or needs less
+     * (higher ISO); on the tuner, more light is to the left.
      */
-    class TunerScale(
-        values: List<Double>,
+    class StopScale(
+        val values: List<Double>,
         private val toPosition: (Double) -> Double,
         format: (Double) -> String,
     ) {
@@ -68,11 +67,16 @@ object LightMeterMath {
         /** Position of any value, standard or not. */
         fun positionOf(value: Double): Double = toPosition(value)
 
-        /** The standard value nearest to [exact], and where [exact] sits on the scale. */
-        fun snap(exact: Double): Exposure {
-            val position = positionOf(exact)
-            return Exposure(this, positions.indices.minBy { abs(positions[it] - position) }, position)
-        }
+        /** Index of the standard value nearest to [value], in stops. */
+        fun nearest(value: Double): Int = nearestTo(positionOf(value))
+
+        /** [index] moved by [delta], kept within the scale. */
+        fun step(index: Int, delta: Int): Int = (index + delta).coerceIn(values.indices)
+
+        /** The standard value nearest to [position], and where [position] sits on the scale. */
+        fun snap(position: Double): Exposure = Exposure(this, nearestTo(position), position)
+
+        private fun nearestTo(position: Double): Int = positions.indices.minBy { abs(positions[it] - position) }
 
         /**
          * Tick marks as (position, major): a major tick at each standard value, and
@@ -106,37 +110,24 @@ object LightMeterMath {
      * The complementary setting computed from a reading: the nearest standard value
      * ([scaleIndex] in [scale]) and the exact metered [position] on that scale.
      */
-    data class Exposure(val scale: TunerScale, val scaleIndex: Int, val position: Double) {
+    data class Exposure(val scale: StopScale, val scaleIndex: Int, val position: Double) {
         val valueText: String get() = scale.labels[scaleIndex]
 
         /** Error from snapping to the standard value: positive means it overexposes. */
         val deviationStops: Double get() = position - scale.positions[scaleIndex]
     }
 
-    private fun log2(x: Double) = ln(x) / ln(2.0)
-
-    /** Index of the standard value nearest to [target], compared in log2 (stop) space. */
-    fun nearestIndex(values: List<Number>, target: Number): Int =
-        values.indices.minBy { abs(log2(values[it].toDouble() / target.toDouble())) }
-
-    /** [index] moved by [delta], kept within [values]. */
-    fun stepIndex(values: List<*>, index: Int, delta: Int): Int = (index + delta).coerceIn(values.indices)
-
-    /** Rounded to one decimal place, for display. */
-    fun roundTenths(x: Double): Double = (x * 10).roundToInt() / 10.0
+    /** EV to one decimal place, for display. */
+    fun formatEv(ev: Double): String = "${(ev * 10).roundToInt() / 10.0}"
 
     fun ev100FromCamera(exposureSeconds: Double, iso: Double, aperture: Double): Double =
-        log2(aperture * aperture / exposureSeconds) - log2(iso / 100.0)
+        APERTURE_SCALE.positionOf(aperture) + SHUTTER_SCALE.positionOf(exposureSeconds) - ISO_SCALE.positionOf(iso)
 
-    fun evAtIso(ev100: Double, iso: Int): Double = ev100 + log2(iso / 100.0)
+    fun evAtIso(ev100: Double, iso: Double): Double = ev100 + ISO_SCALE.positionOf(iso)
 
-    /** Aperture priority: shutter time in seconds for a fixed aperture. */
-    fun computeShutter(ev100: Double, iso: Int, aperture: Double): Exposure =
-        SHUTTER_SCALE.snap(aperture * aperture / 2.0.pow(evAtIso(ev100, iso)))
-
-    /** Shutter priority: aperture (f-number) for a fixed shutter time. */
-    fun computeAperture(ev100: Double, iso: Int, shutterSeconds: Double): Exposure =
-        APERTURE_SCALE.snap(sqrt(shutterSeconds * 2.0.pow(evAtIso(ev100, iso))))
+    /** The other setting's exposure when [fixed] is set to [fixedValue]. */
+    fun compute(ev100: Double, iso: Double, fixed: Setting, fixedValue: Double): Exposure =
+        fixed.other.scale.snap(evAtIso(ev100, iso) - fixed.scale.positionOf(fixedValue))
 
     fun formatShutter(seconds: Double): String =
         if (seconds >= 1.0) "${seconds.roundToInt()}s" else "1/${(1.0 / seconds).roundToInt()}"
@@ -146,9 +137,28 @@ object LightMeterMath {
         return if (abs(fNumber - whole) < 0.05) "f/$whole" else "f/$fNumber"
     }
 
-    /** Shutter times on the tuner: slower (more light) to the left. */
-    val SHUTTER_SCALE = TunerScale(SHUTTER_SECONDS, { -log2(it) }, ::formatShutter)
+    val ISO_SCALE = StopScale(ISO_VALUES, { log2(it / 100.0) }, { "${it.roundToInt()}" })
 
-    /** Apertures on the tuner: wider (more light) to the left. */
-    val APERTURE_SCALE = TunerScale(APERTURES, { 2 * log2(it) }, ::formatAperture)
+    /** Shutter times: slower (more light) to the left. */
+    val SHUTTER_SCALE = StopScale(SHUTTER_SECONDS, { -log2(it) }, ::formatShutter)
+
+    /** Apertures: wider (more light) to the left. */
+    val APERTURE_SCALE = StopScale(APERTURES, { 2 * log2(it) }, ::formatAperture)
+}
+
+/**
+ * The two settings the meter trades off: the user fixes one (the priority) and the meter
+ * computes the [other]. Stepping up moves to the next value on the [scale].
+ */
+enum class Setting(
+    val label: String,
+    val scale: LightMeterMath.StopScale,
+    val defaultValue: Double,
+    val upDescription: String,
+    val downDescription: String,
+) {
+    APERTURE("Aperture", LightMeterMath.APERTURE_SCALE, 8.0, "smaller aperture", "larger aperture"),
+    SHUTTER("Shutter", LightMeterMath.SHUTTER_SCALE, 1 / 125.0, "slower shutter", "faster shutter");
+
+    val other: Setting get() = if (this == APERTURE) SHUTTER else APERTURE
 }

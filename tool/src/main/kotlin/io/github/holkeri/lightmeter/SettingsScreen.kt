@@ -16,7 +16,6 @@ import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.ui.LightBarButton
-import com.thelightphone.sdk.ui.LightIcon
 import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightScrollView
 import com.thelightphone.sdk.ui.LightText
@@ -37,13 +36,13 @@ import kotlinx.coroutines.launch
 class SettingsViewModel(private val dataStore: DataStore<Preferences>) : LightViewModel<Unit>() {
 
     val correctionThirds: StateFlow<Int> = dataStore.data
-        .map { it.cameraCorrectionThirds() }
+        .map { it.toSettings().correctionThirds }
         .stateIn(viewModelScope, SharingStarted.Eagerly, LightMeterMath.DEFAULT_CAMERA_CORRECTION_THIRDS)
 
     fun stepCorrection(delta: Int) {
         viewModelScope.launch {
             dataStore.edit {
-                it[LightMeterPreferences.CAMERA_CORRECTION_THIRDS] = (it.cameraCorrectionThirds() + delta)
+                it[LightMeterPreferences.CAMERA_CORRECTION_THIRDS] = (it.toSettings().correctionThirds + delta)
                     .coerceIn(LightMeterMath.CAMERA_CORRECTION_THIRDS_RANGE)
             }
         }

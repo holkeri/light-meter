@@ -1,61 +1,56 @@
 package io.github.holkeri.lightmeter
 
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.viewModelScope
-import androidx.compose.ui.graphics.ImageBitmap
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.ui.LightCameraExposure
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 class LightMeterViewModel(
     private val dataStore: DataStore<Preferences>,
 ) : LightViewModel<Unit>() {
 
+    /** Whether the reading follows the camera or is held. */
+    sealed interface Lock {
+        data object Live : Lock
+
+        /** Held at [exposure]. [frame] is the preview at that moment; null until it's captured. */
+        data class Held(val exposure: LightCameraExposure, val frame: ImageBitmap? = null) : Lock
+    }
+
     data class UiState(
-        val meteringMode: MeteringMode = MeteringMode.DEFAULT,
-        /** While true the reading is held, and the preview is replaced by [frozenFrame]. */
-        val exposureLocked: Boolean = false,
-        /** A photo taken when locking; null while it's being taken. */
-        val frozenFrame: ImageBitmap? = null,
-        val correctionThirds: Int = LightMeterMath.DEFAULT_CAMERA_CORRECTION_THIRDS,
+        val settings: Settings = Settings(),
+        val lock: Lock = Lock.Live,
+        /** The camera's latest exposure; null before the first one. */
         val cameraExposure: LightCameraExposure? = null,
-        val isoIndex: Int = LightMeterMath.ISO_VALUES.indexOf(100),
-        val aperturePriority: Boolean = true,
-        val apertureIndex: Int = LightMeterMath.APERTURES.indexOf(8.0),
-        val shutterIndex: Int = LightMeterMath.SHUTTER_SECONDS.indexOf(1 / 125.0),
     ) {
-        val iso: Int get() = LightMeterMath.ISO_VALUES[isoIndex]
-        val aperture: Double get() = LightMeterMath.APERTURES[apertureIndex]
-        val shutter: Double get() = LightMeterMath.SHUTTER_SECONDS[shutterIndex]
+        val fixed: Setting get() = settings.priority
+        val computed: Setting get() = fixed.other
+        val isoText: String get() = LightMeterMath.ISO_SCALE.labels[settings.isoIndex]
+        val fixedValueText: String get() = fixed.scale.labels[settings.fixedIndex]
+        val locked: Boolean get() = lock is Lock.Held
+        val frozenFrame: ImageBitmap? get() = (lock as? Lock.Held)?.frame
 
-        /** The setting the user fixes (stepped beside the preview). */
-        val fixedName: String get() = if (aperturePriority) "Aperture" else "Shutter"
-        val fixedValueText: String
-            get() = if (aperturePriority) LightMeterMath.formatAperture(aperture) else LightMeterMath.formatShutter(shutter)
-
-        /** The setting the meter computes (shown on the tuner). */
-        val computedName: String get() = if (aperturePriority) "Shutter" else "Aperture"
-
-        /** The camera's reading worked out for the current settings; null before the first one. */
+        /** The reading worked out for the current settings; null before the first exposure. */
         val reading: Reading?
             get() {
-                val camera = cameraExposure ?: return null
+                val camera = (lock as? Lock.Held)?.exposure ?: cameraExposure ?: return null
                 val ev100 = LightMeterMath.ev100FromCamera(
                     camera.exposureTimeSeconds, camera.iso.toDouble(), camera.aperture,
-                ) + correctionThirds / 3.0
-                val exposure = if (aperturePriority) {
-                    LightMeterMath.computeShutter(ev100, iso, aperture)
-                } else {
-                    LightMeterMath.computeAperture(ev100, iso, shutter)
-                }
-                return Reading(LightMeterMath.evAtIso(ev100, iso), exposure)
+                ) + settings.correctionThirds / 3.0
+                return Reading(
+                    ev = LightMeterMath.evAtIso(ev100, settings.iso),
+                    exposure = LightMeterMath.compute(ev100, settings.iso, fixed, settings.fixedValue),
+                )
             }
     }
 
@@ -68,87 +63,57 @@ class LightMeterViewModel(
     val state = MutableStateFlow(UiState())
 
     init {
-        viewModelScope.launch {
-            val prefs = dataStore.data.first()
-            state.update { current ->
-                current.copy(
-                    meteringMode = MeteringMode.fromName(prefs[LightMeterPreferences.METERING_MODE]),
-                    isoIndex = prefs.nearestIndex(LightMeterPreferences.ISO, LightMeterMath.ISO_VALUES)
-                        ?: current.isoIndex,
-                    aperturePriority = prefs[LightMeterPreferences.APERTURE_PRIORITY]
-                        ?: current.aperturePriority,
-                    apertureIndex = prefs.nearestIndex(LightMeterPreferences.APERTURE, LightMeterMath.APERTURES)
-                        ?: current.apertureIndex,
-                    shutterIndex = prefs.nearestIndex(LightMeterPreferences.SHUTTER_SECONDS, LightMeterMath.SHUTTER_SECONDS)
-                        ?: current.shutterIndex,
-                )
-            }
-        }
-        // Changed on the settings screen: follow them for the view model's lifetime.
+        // The stored settings are the source of truth: changes here and on the settings
+        // screen both arrive through this.
         viewModelScope.launch {
             dataStore.data
-                .map { it.cameraCorrectionThirds() }
+                .map { it.toSettings() }
                 .distinctUntilChanged()
-                .collect { correction -> state.update { it.copy(correctionThirds = correction) } }
+                .collect { settings -> state.update { it.copy(settings = settings) } }
         }
     }
 
     fun onCameraExposure(exposure: LightCameraExposure) {
-        state.update { if (it.exposureLocked) it else it.copy(cameraExposure = exposure) }
+        state.update { it.copy(cameraExposure = exposure) }
     }
 
     fun toggleExposureLock() {
-        // Nothing to hold until there's a reading.
         state.update {
-            if (!it.exposureLocked && it.cameraExposure == null) it
-            else it.copy(exposureLocked = !it.exposureLocked, frozenFrame = null)
+            when (it.lock) {
+                is Lock.Held -> it.copy(lock = Lock.Live)
+                // Nothing to hold until there's a reading.
+                Lock.Live -> it.cameraExposure?.let { exposure -> it.copy(lock = Lock.Held(exposure)) } ?: it
+            }
         }
     }
 
     fun onFrozenFrame(frame: ImageBitmap) {
-        state.update { if (it.exposureLocked) it.copy(frozenFrame = frame) else it }
-    }
-
-    fun cycleMeteringMode() {
-        state.update { it.copy(meteringMode = it.meteringMode.next) }
-        persist()
-    }
-
-    fun stepIso(delta: Int) {
-        state.update { it.copy(isoIndex = LightMeterMath.stepIndex(LightMeterMath.ISO_VALUES, it.isoIndex, delta)) }
-        persist()
-    }
-
-    fun stepFixedValue(delta: Int) {
         state.update {
-            if (it.aperturePriority) {
-                it.copy(apertureIndex = LightMeterMath.stepIndex(LightMeterMath.APERTURES, it.apertureIndex, delta))
-            } else {
-                it.copy(shutterIndex = LightMeterMath.stepIndex(LightMeterMath.SHUTTER_SECONDS, it.shutterIndex, delta))
-            }
+            val lock = it.lock
+            if (lock is Lock.Held && lock.frame == null) it.copy(lock = lock.copy(frame = frame)) else it
         }
-        persist()
     }
 
-    fun togglePriority() {
-        state.update { it.copy(aperturePriority = !it.aperturePriority) }
-        persist()
+    fun cycleMeteringMode() = edit { prefs, settings ->
+        prefs[LightMeterPreferences.METERING_MODE] = settings.meteringMode.next.name
     }
 
-    private fun persist() {
-        val snapshot = state.value
-        viewModelScope.launch {
-            dataStore.edit { prefs ->
-                prefs[LightMeterPreferences.ISO] = snapshot.iso
-                prefs[LightMeterPreferences.APERTURE_PRIORITY] = snapshot.aperturePriority
-                prefs[LightMeterPreferences.APERTURE] = snapshot.aperture
-                prefs[LightMeterPreferences.SHUTTER_SECONDS] = snapshot.shutter
-                prefs[LightMeterPreferences.METERING_MODE] = snapshot.meteringMode.name
-            }
-        }
+    fun stepIso(delta: Int) = edit { prefs, settings ->
+        val scale = LightMeterMath.ISO_SCALE
+        prefs[LightMeterPreferences.ISO] = scale.values[scale.step(settings.isoIndex, delta)].roundToInt()
+    }
+
+    fun stepFixedValue(delta: Int) = edit { prefs, settings ->
+        val fixed = settings.priority
+        prefs[fixed.valueKey] = fixed.scale.values[fixed.scale.step(settings.fixedIndex, delta)]
+    }
+
+    fun togglePriority() = edit { prefs, settings ->
+        prefs[LightMeterPreferences.APERTURE_PRIORITY] = settings.priority != Setting.APERTURE
+    }
+
+    /** Changes the stored settings, starting from what's stored now. */
+    private fun edit(change: (MutablePreferences, Settings) -> Unit) {
+        viewModelScope.launch { dataStore.edit { change(it, it.toSettings()) } }
     }
 }
-
-/** Index of the stored value's nearest entry in [values]; null if nothing is stored. */
-private fun <T : Number> Preferences.nearestIndex(key: Preferences.Key<T>, values: List<Number>): Int? =
-    this[key]?.let { LightMeterMath.nearestIndex(values, it) }

@@ -39,7 +39,7 @@ private const val MIN_SLIDE_STOPS = 0.05f
  */
 @Composable
 fun ExposureTuner(
-    scale: LightMeterMath.TunerScale,
+    scale: LightMeterMath.StopScale,
     selectedIndex: Int,
     position: Double,
     description: String,

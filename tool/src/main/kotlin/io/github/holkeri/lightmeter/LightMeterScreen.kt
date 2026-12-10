@@ -1,6 +1,5 @@
 package io.github.holkeri.lightmeter
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +7,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +22,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -75,7 +76,7 @@ class LightMeterScreen(sealedActivity: SealedLightActivity) :
                     SideColumn {
                         VerticalStepper(
                             label = "ISO",
-                            value = "${state.iso}",
+                            value = state.isoText,
                             onStep = { viewModel.stepIso(it) },
                             upDescription = "raise ISO",
                             downDescription = "lower ISO",
@@ -87,7 +88,7 @@ class LightMeterScreen(sealedActivity: SealedLightActivity) :
                         ) {
                             LightText(text = "EV", variant = LightTextVariant.Superfine)
                             LightText(
-                                text = reading?.let { "${LightMeterMath.roundTenths(it.ev)}" } ?: "—",
+                                text = reading?.let { LightMeterMath.formatEv(it.ev) } ?: "—",
                                 variant = LightTextVariant.Fine,
                             )
                         }
@@ -99,9 +100,9 @@ class LightMeterScreen(sealedActivity: SealedLightActivity) :
                         contentAlignment = Alignment.Center,
                     ) {
                         MeterCamera(
-                            meteringAreaSize = state.meteringMode.areaSize,
+                            meteringAreaSize = state.settings.meteringMode.areaSize,
                             settled = state.cameraExposure?.settled == true,
-                            locked = state.exposureLocked,
+                            locked = state.locked,
                             frozenFrame = state.frozenFrame,
                             onExposure = { viewModel.onCameraExposure(it) },
                             onFrozenFrame = { viewModel.onFrozenFrame(it) },
@@ -114,18 +115,18 @@ class LightMeterScreen(sealedActivity: SealedLightActivity) :
                             modifier = Modifier.align(Alignment.TopCenter),
                         ) { navigateTo({ SettingsScreen(it) }) }
                         VerticalStepper(
-                            label = state.fixedName,
+                            label = state.fixed.label,
                             value = state.fixedValueText,
                             onStep = { viewModel.stepFixedValue(it) },
-                            upDescription = if (state.aperturePriority) "smaller aperture" else "slower shutter",
-                            downDescription = if (state.aperturePriority) "larger aperture" else "faster shutter",
+                            upDescription = state.fixed.upDescription,
+                            downDescription = state.fixed.downDescription,
                             modifier = Modifier.align(Alignment.Center),
                         )
                     }
                 }
 
-                Readout(state.computedName, reading)
-                BottomControls(state)
+                Readout(state.computed.label, reading)
+                BottomControls(state.settings.meteringMode, state.locked, state.fixed.label)
             }
         }
     }
@@ -146,7 +147,7 @@ class LightMeterScreen(sealedActivity: SealedLightActivity) :
      * (and stops the camera) until tapped again, and the priority mode.
      */
     @Composable
-    private fun BottomControls(state: LightMeterViewModel.UiState) {
+    private fun BottomControls(meteringMode: MeteringMode, locked: Boolean, priorityName: String) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -154,20 +155,18 @@ class LightMeterScreen(sealedActivity: SealedLightActivity) :
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ControlCell(onClick = { viewModel.cycleMeteringMode() }) {
-                LightText(text = "Metering", variant = LightTextVariant.Superfine)
-                LightText(text = state.meteringMode.label, variant = LightTextVariant.Subheading)
+                LabelledValue("Metering", meteringMode.label)
             }
             ControlCell(
                 onClick = { viewModel.toggleExposureLock() },
                 modifier = Modifier.semantics(mergeDescendants = true) {
-                    contentDescription = if (state.exposureLocked) "unlock exposure" else "lock exposure"
+                    contentDescription = if (locked) "unlock exposure" else "lock exposure"
                 },
             ) {
-                Padlock(locked = state.exposureLocked, modifier = Modifier.size(2f.gridUnitsAsDp()))
+                Padlock(locked = locked, modifier = Modifier.size(2f.gridUnitsAsDp()))
             }
             ControlCell(onClick = { viewModel.togglePriority() }) {
-                LightText(text = "Priority", variant = LightTextVariant.Superfine)
-                LightText(text = state.fixedName, variant = LightTextVariant.Subheading)
+                LabelledValue("Priority", priorityName)
             }
         }
     }
@@ -194,17 +193,11 @@ class LightMeterScreen(sealedActivity: SealedLightActivity) :
     @Composable
     private fun Padlock(locked: Boolean, modifier: Modifier = Modifier) {
         val color = LightThemeTokens.colors.content
-        Canvas(modifier = modifier) {
+        Spacer(modifier = modifier.drawWithCache {
             val w = size.width
             val h = size.height
             val stroke = w * 0.12f
             val bodyTop = h * 0.45f
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(w * 0.1f, bodyTop),
-                size = Size(w * 0.8f, h - bodyTop),
-                cornerRadius = CornerRadius(w * 0.08f),
-            )
             val lift = if (locked) 0f else h * 0.15f
             val shackleLeft = w * 0.25f
             val shackleRight = w * 0.75f
@@ -222,43 +215,44 @@ class LightMeterScreen(sealedActivity: SealedLightActivity) :
                 // Locked: the right leg goes into the body. Open: it stops short.
                 lineTo(shackleRight, if (locked) bodyTop else archCentreY + h * 0.08f)
             }
-            translate(top = -lift) {
-                drawPath(shackle, color = color, style = Stroke(width = stroke))
+            val shackleStroke = Stroke(width = stroke)
+            onDrawBehind {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(w * 0.1f, bodyTop),
+                    size = Size(w * 0.8f, h - bodyTop),
+                    cornerRadius = CornerRadius(w * 0.08f),
+                )
+                translate(top = -lift) { drawPath(shackle, color = color, style = shackleStroke) }
             }
-        }
+        })
     }
 
     /** The tuner with the computed setting. */
     @Composable
     private fun Readout(name: String, reading: LightMeterViewModel.Reading?) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 0.5f.gridUnitsAsDp()),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(vertical = 0.5f.gridUnitsAsDp())
+                .heightIn(min = 4.5f.gridUnitsAsDp()),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 4.5f.gridUnitsAsDp()),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (reading == null) {
-                    LightText(text = "waiting for the camera...", variant = LightTextVariant.Detail)
-                } else {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        LightText(
-                            text = name,
-                            variant = LightTextVariant.Superfine,
-                            modifier = Modifier.padding(bottom = 0.3f.gridUnitsAsDp()),
-                        )
-                        ExposureTuner(
-                            scale = reading.exposure.scale,
-                            selectedIndex = reading.exposure.scaleIndex,
-                            position = reading.exposure.position,
-                            description = "$name ${reading.exposure.valueText}",
-                        )
-                    }
+            if (reading == null) {
+                LightText(text = "waiting for the camera...", variant = LightTextVariant.Detail)
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    LightText(
+                        text = name,
+                        variant = LightTextVariant.Superfine,
+                        modifier = Modifier.padding(bottom = 0.3f.gridUnitsAsDp()),
+                    )
+                    ExposureTuner(
+                        scale = reading.exposure.scale,
+                        selectedIndex = reading.exposure.scaleIndex,
+                        position = reading.exposure.position,
+                        description = "$name ${reading.exposure.valueText}",
+                    )
                 }
             }
         }

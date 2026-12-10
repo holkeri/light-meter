@@ -35,8 +35,41 @@ object LightMeterPreferences {
     val CAMERA_CORRECTION_THIRDS = intPreferencesKey("camera_correction_thirds")
 }
 
-/** The stored camera correction, or the default. */
-fun Preferences.cameraCorrectionThirds(): Int =
-    this[LightMeterPreferences.CAMERA_CORRECTION_THIRDS]
-        ?: LightMeterMath.DEFAULT_CAMERA_CORRECTION_THIRDS
+/** Where each setting's fixed value is stored. */
+val Setting.valueKey: Preferences.Key<Double>
+    get() = when (this) {
+        Setting.APERTURE -> LightMeterPreferences.APERTURE
+        Setting.SHUTTER -> LightMeterPreferences.SHUTTER_SECONDS
+    }
+
+/** The user's settings; each value is an index on its scale. */
+data class Settings(
+    val meteringMode: MeteringMode = MeteringMode.DEFAULT,
+    val isoIndex: Int = LightMeterMath.ISO_SCALE.nearest(DEFAULT_ISO),
+    /** The setting the user fixes; the meter computes the other. */
+    val priority: Setting = Setting.APERTURE,
+    val fixedIndices: Map<Setting, Int> = Setting.entries.associateWith { it.scale.nearest(it.defaultValue) },
+    val correctionThirds: Int = LightMeterMath.DEFAULT_CAMERA_CORRECTION_THIRDS,
+) {
+    val iso: Double get() = LightMeterMath.ISO_SCALE.values[isoIndex]
+    val fixedIndex: Int get() = fixedIndices.getValue(priority)
+    val fixedValue: Double get() = priority.scale.values[fixedIndex]
+}
+
+private const val DEFAULT_ISO = 100.0
+
+/** The stored settings; values no longer on a scale snap to the nearest one. */
+fun Preferences.toSettings(): Settings {
+    val defaults = Settings()
+    return Settings(
+        meteringMode = MeteringMode.fromName(this[LightMeterPreferences.METERING_MODE]),
+        isoIndex = this[LightMeterPreferences.ISO]?.let { LightMeterMath.ISO_SCALE.nearest(it.toDouble()) }
+            ?: defaults.isoIndex,
+        priority = if (this[LightMeterPreferences.APERTURE_PRIORITY] != false) Setting.APERTURE else Setting.SHUTTER,
+        fixedIndices = Setting.entries.associateWith { setting ->
+            this[setting.valueKey]?.let { setting.scale.nearest(it) } ?: defaults.fixedIndices.getValue(setting)
+        },
+        correctionThirds = this[LightMeterPreferences.CAMERA_CORRECTION_THIRDS] ?: defaults.correctionThirds,
+    )
+}
 
