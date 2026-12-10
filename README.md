@@ -31,7 +31,7 @@ Everything outside `tool/` and those two files is the Light SDK as released (0.4
 
 The meter reads the camera's own auto-exposure, which on the Light Phone III comes out darker than other light meters. It could be that the camera might report raw sensor gain rather than calibrated ISO.
 
-The settings screen has a camera correction that's added to every reading. It can be adjusted from −5 to +5 stops and defaults to +3 stops. The default is a rough estimate, in lieu of better calibration or technical information about the camera from the Light team.
+The settings screen has a camera correction that's added to every reading. It can be adjusted from −5 to +5 stops and defaults to +3 stops. The default is a rough estimate, in lieu of better calibration or technical information about the camera from the Light team. See [lightphone/light-sdk#424](https://github.com/lightphone/light-sdk/issues/424) for the question to the Light team.
 
 ## Building
 
