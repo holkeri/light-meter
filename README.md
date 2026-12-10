@@ -23,7 +23,7 @@ As of Dec 9, 2026, tools can't use the camera directly, and the Light SDK only e
 - [`LightCameraPreview`](sdk/ui/src/main/kotlin/com/thelightphone/sdk/ui/LightCamera.kt) (`sdk/ui`): a camera preview that reports what the camera's auto-exposure chose (exposure time, aperture, ISO), with an adjustable centre metering area, and takes photos.
 - [`LightCamera`](sdk/client/src/main/kotlin/com/thelightphone/sdk/LightClientUiUtils.kt) (`sdk/client`): the tool-facing wrapper that handles the camera permission.
 
-Light's build server compiles tools against the released SDK, so the tool can't be submitted to the Light Tool Library until something like this exists upstream. See [lightphone/light-sdk#256](https://github.com/lightphone/light-sdk/issues/256) for the discussion about camera access for tools.
+Light's build server compiles tools against the released SDK, so the tool can't be submitted to the Light Tool Library until something like this exists upstream. These SDK changes are proposed in [lightphone/light-sdk#423](https://github.com/lightphone/light-sdk/pull/423). See [lightphone/light-sdk#256](https://github.com/lightphone/light-sdk/issues/256) for the discussion about camera access for tools.
 
 Everything outside `tool/` and those two files is the Light SDK as released (0.4.2).
 
