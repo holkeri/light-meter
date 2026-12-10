@@ -1,6 +1,5 @@
 package io.github.holkeri.lightmeter
 
-import android.hardware.camera2.CaptureResult
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,12 +31,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import com.thelightphone.sdk.InitialScreen
-import com.thelightphone.sdk.LightCameraExposureMeter
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.SealedLightActivity
-import com.thelightphone.sdk.ui.LightCameraExposure
 import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
@@ -101,24 +96,16 @@ class LightMeterScreen(sealedActivity: SealedLightActivity) :
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        LightCameraExposureMeter(
-                            onExposure = { viewModel.onCameraExposure(it) },
+                        MeterCamera(
                             meteringAreaSize = state.meteringMode.areaSize,
-                            exposureLocked = state.exposureLocked,
-                            shape = RoundedCornerShape(1f.gridUnitsAsDp()),
-                            modifier = Modifier.fillMaxSize(),
+                            settled = state.cameraExposure?.settled == true,
+                            locked = state.exposureLocked,
+                            frozenFrame = state.frozenFrame,
+                            onExposure = { viewModel.onCameraExposure(it) },
+                            onFrozenFrame = { viewModel.onFrozenFrame(it) },
                         )
-                        // Diagnostics only: over the preview, so they don't move the layout.
-                        if (state.showCameraValues && reading != null) {
-                            CameraValues(
-                                camera = reading.camera,
-                                rawEv100 = reading.rawEv100,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 0.5f.gridUnitsAsDp()),
-                            )
-                        }
                     }
                     SideColumn {
                         IconButton(
@@ -241,7 +228,7 @@ class LightMeterScreen(sealedActivity: SealedLightActivity) :
         }
     }
 
-    /** The tuner with the computed setting, and any notes about the reading. */
+    /** The tuner with the computed setting. */
     @Composable
     private fun Readout(name: String, reading: LightMeterViewModel.Reading?) {
         Column(
@@ -274,49 +261,6 @@ class LightMeterScreen(sealedActivity: SealedLightActivity) :
                     }
                 }
             }
-            if (reading == null) return@Column
-            val notes = listOfNotNull(
-                "camera's own metering: no metering area support".takeIf {
-                    reading.camera.meteringAreaSize == null
-                },
-                "at the camera's max ISO: may be darker".takeIf { reading.camera.atLowLightLimit },
-            )
-            notes.forEach {
-                LightText(text = it, variant = LightTextVariant.Superfine, align = TextAlign.Center)
-            }
-        }
-    }
-
-    @Composable
-    private fun CameraValues(camera: LightCameraExposure, rawEv100: Double, modifier: Modifier = Modifier) {
-        val boost = if (camera.sensitivityBoost == 100) "" else "×${camera.sensitivityBoost}%"
-        val aeState = when (camera.aeState) {
-            CaptureResult.CONTROL_AE_STATE_INACTIVE -> "inactive"
-            CaptureResult.CONTROL_AE_STATE_SEARCHING -> "searching"
-            CaptureResult.CONTROL_AE_STATE_CONVERGED -> "converged"
-            CaptureResult.CONTROL_AE_STATE_LOCKED -> "locked"
-            CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED -> "flash required"
-            CaptureResult.CONTROL_AE_STATE_PRECAPTURE -> "precapture"
-            else -> "unknown"
-        }
-        val compensation = LightMeterMath.roundTenths(camera.aeCompensationStops)
-        // What the camera chose, and the EV it implies before the correction.
-        val lines = listOf(
-            "${LightMeterMath.formatShutter(camera.exposureTimeSeconds)} · " +
-                "${LightMeterMath.formatAperture(LightMeterMath.roundTenths(camera.aperture))} · ISO ${camera.sensitivity}$boost",
-            "AE $aeState · raw EV ${LightMeterMath.roundTenths(rawEv100)}" +
-                if (compensation != 0.0) " · comp $compensation" else "",
-        )
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = modifier
-                .background(
-                    LightThemeTokens.colors.background.copy(alpha = 0.75f),
-                    RoundedCornerShape(0.5f.gridUnitsAsDp()),
-                )
-                .padding(horizontal = 0.5f.gridUnitsAsDp(), vertical = 0.25f.gridUnitsAsDp()),
-        ) {
-            lines.forEach { LightText(text = it, variant = LightTextVariant.Superfine, align = TextAlign.Center) }
         }
     }
 }

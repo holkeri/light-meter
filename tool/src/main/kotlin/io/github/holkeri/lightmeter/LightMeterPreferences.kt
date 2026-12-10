@@ -33,7 +33,6 @@ object LightMeterPreferences {
     val SHUTTER_SECONDS = doublePreferencesKey("shutter_seconds")
     val METERING_MODE = stringPreferencesKey("metering_mode")
     val CAMERA_CORRECTION_THIRDS = intPreferencesKey("camera_correction_thirds")
-    val SHOW_CAMERA_VALUES = booleanPreferencesKey("show_camera_values")
 }
 
 /** The stored camera correction, or the default. */
@@ -41,4 +40,3 @@ fun Preferences.cameraCorrectionThirds(): Int =
     this[LightMeterPreferences.CAMERA_CORRECTION_THIRDS]
         ?: LightMeterMath.DEFAULT_CAMERA_CORRECTION_THIRDS
 
-fun Preferences.showCameraValues(): Boolean = this[LightMeterPreferences.SHOW_CAMERA_VALUES] ?: false

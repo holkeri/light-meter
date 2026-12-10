@@ -2,14 +2,11 @@ package io.github.holkeri.lightmeter
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -43,10 +40,6 @@ class SettingsViewModel(private val dataStore: DataStore<Preferences>) : LightVi
         .map { it.cameraCorrectionThirds() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, LightMeterMath.DEFAULT_CAMERA_CORRECTION_THIRDS)
 
-    val showCameraValues: StateFlow<Boolean> = dataStore.data
-        .map { it.showCameraValues() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-
     fun stepCorrection(delta: Int) {
         viewModelScope.launch {
             dataStore.edit {
@@ -59,12 +52,6 @@ class SettingsViewModel(private val dataStore: DataStore<Preferences>) : LightVi
     fun resetCorrection() {
         viewModelScope.launch {
             dataStore.edit { it.remove(LightMeterPreferences.CAMERA_CORRECTION_THIRDS) }
-        }
-    }
-
-    fun setShowCameraValues(show: Boolean) {
-        viewModelScope.launch {
-            dataStore.edit { it[LightMeterPreferences.SHOW_CAMERA_VALUES] = show }
         }
     }
 }
@@ -80,7 +67,6 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
     @Composable
     override fun Content() {
         val correctionThirds by viewModel.correctionThirds.collectAsState()
-        val showCameraValues by viewModel.showCameraValues.collectAsState()
         val themeColors by LightThemeController.colors.collectAsState()
 
         LightTheme(colors = themeColors) {
@@ -117,13 +103,6 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                                     .padding(vertical = 1f.gridUnitsAsDp()),
                             )
                         }
-
-                        SectionLabel("Diagnostics")
-                        Toggle(
-                            title = "Show camera values",
-                            selected = showCameraValues,
-                            onClick = { viewModel.setShowCameraValues(!showCameraValues) },
-                        )
                     }
                 }
             }
@@ -137,27 +116,5 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
             variant = LightTextVariant.Superfine,
             modifier = Modifier.padding(top = 1.5f.gridUnitsAsDp(), bottom = 0.25f.gridUnitsAsDp()),
         )
-    }
-
-    @Composable
-    private fun Toggle(
-        title: String,
-        selected: Boolean,
-        onClick: () -> Unit,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .lightClickable(onClick = onClick)
-                .padding(vertical = 0.75f.gridUnitsAsDp()),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LightText(
-                text = title,
-                variant = LightTextVariant.Subheading,
-                modifier = Modifier.weight(1f).padding(end = 1f.gridUnitsAsDp()),
-            )
-            LightIcon(icon = if (selected) LightIcons.TOGGLE_STATE_ON else LightIcons.TOGGLE_STATE_OFF)
-        }
     }
 }

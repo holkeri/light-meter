@@ -83,8 +83,6 @@ class LightMeterMathTest {
         assertClose(14.64, LightMeterMath.ev100FromCamera(1 / 400.0, 400.0, 16.0))
         // f/1.8, 1/30, ISO 800: a dim interior around EV 3.6
         assertClose(3.6, LightMeterMath.ev100FromCamera(1 / 30.0, 800.0, 1.8), tolerance = 0.05)
-        // A camera exposing +1 stop over its own metering: the metered scene is a stop brighter
-        assertClose(15.64, LightMeterMath.ev100FromCamera(1 / 100.0, 100.0, 16.0, compensationStops = 1.0))
     }
 
     @Test

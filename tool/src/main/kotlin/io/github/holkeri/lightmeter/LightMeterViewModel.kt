@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.viewModelScope
+import androidx.compose.ui.graphics.ImageBitmap
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.ui.LightCameraExposure
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,10 +20,11 @@ class LightMeterViewModel(
 
     data class UiState(
         val meteringMode: MeteringMode = MeteringMode.DEFAULT,
-        /** While true the reading is held and the camera's auto-exposure is locked. */
+        /** While true the reading is held, and the preview is replaced by [frozenFrame]. */
         val exposureLocked: Boolean = false,
+        /** A photo taken when locking; null while it's being taken. */
+        val frozenFrame: ImageBitmap? = null,
         val correctionThirds: Int = LightMeterMath.DEFAULT_CAMERA_CORRECTION_THIRDS,
-        val showCameraValues: Boolean = false,
         val cameraExposure: LightCameraExposure? = null,
         val isoIndex: Int = LightMeterMath.ISO_VALUES.indexOf(100),
         val aperturePriority: Boolean = true,
@@ -45,22 +47,19 @@ class LightMeterViewModel(
         val reading: Reading?
             get() {
                 val camera = cameraExposure ?: return null
-                val rawEv100 = LightMeterMath.ev100FromCamera(
-                    camera.exposureTimeSeconds, camera.iso, camera.aperture, camera.aeCompensationStops,
-                )
-                val ev100 = rawEv100 + correctionThirds / 3.0
+                val ev100 = LightMeterMath.ev100FromCamera(
+                    camera.exposureTimeSeconds, camera.iso.toDouble(), camera.aperture,
+                ) + correctionThirds / 3.0
                 val exposure = if (aperturePriority) {
                     LightMeterMath.computeShutter(ev100, iso, aperture)
                 } else {
                     LightMeterMath.computeAperture(ev100, iso, shutter)
                 }
-                return Reading(camera, rawEv100, LightMeterMath.evAtIso(ev100, iso), exposure)
+                return Reading(LightMeterMath.evAtIso(ev100, iso), exposure)
             }
     }
 
     data class Reading(
-        val camera: LightCameraExposure,
-        val rawEv100: Double,
         /** EV at the chosen ISO, after the camera correction. */
         val ev: Double,
         val exposure: LightMeterMath.Exposure,
@@ -88,11 +87,9 @@ class LightMeterViewModel(
         // Changed on the settings screen: follow them for the view model's lifetime.
         viewModelScope.launch {
             dataStore.data
-                .map { it.cameraCorrectionThirds() to it.showCameraValues() }
+                .map { it.cameraCorrectionThirds() }
                 .distinctUntilChanged()
-                .collect { (correction, showValues) ->
-                    state.update { it.copy(correctionThirds = correction, showCameraValues = showValues) }
-                }
+                .collect { correction -> state.update { it.copy(correctionThirds = correction) } }
         }
     }
 
@@ -104,8 +101,12 @@ class LightMeterViewModel(
         // Nothing to hold until there's a reading.
         state.update {
             if (!it.exposureLocked && it.cameraExposure == null) it
-            else it.copy(exposureLocked = !it.exposureLocked)
+            else it.copy(exposureLocked = !it.exposureLocked, frozenFrame = null)
         }
+    }
+
+    fun onFrozenFrame(frame: ImageBitmap) {
+        state.update { if (it.exposureLocked) it.copy(frozenFrame = frame) else it }
     }
 
     fun cycleMeteringMode() {

@@ -125,16 +125,8 @@ object LightMeterMath {
     /** Rounded to one decimal place, for display. */
     fun roundTenths(x: Double): Double = (x * 10).roundToInt() / 10.0
 
-    /**
-     * [compensationStops] is exposure compensation the camera applied on top of its own
-     * metering: +1 means it exposed a stop brighter, so the metered EV is one higher.
-     */
-    fun ev100FromCamera(
-        exposureSeconds: Double,
-        iso: Double,
-        aperture: Double,
-        compensationStops: Double = 0.0,
-    ): Double = log2(aperture * aperture / exposureSeconds) - log2(iso / 100.0) + compensationStops
+    fun ev100FromCamera(exposureSeconds: Double, iso: Double, aperture: Double): Double =
+        log2(aperture * aperture / exposureSeconds) - log2(iso / 100.0)
 
     fun evAtIso(ev100: Double, iso: Int): Double = ev100 + log2(iso / 100.0)
 

@@ -18,10 +18,10 @@ Point the camera at your subject and it gives you the exposure to set on a film 
 
 ## Disclaimer: Camera support in the SDK
 
-As of Dec 9, 2026, tools can't use the camera directly, and the Light SDK only exposes it through its QR code scanner. So this repo adds two SDK components:
+As of Dec 9, 2026, tools can't use the camera directly, and the Light SDK only exposes it through its QR code scanner. So this repo adds a camera component to the SDK:
 
-- [`LightExposureCamera`](sdk/ui/src/main/kotlin/com/thelightphone/sdk/ui/LightExposureCamera.kt) (`sdk/ui`): a camera preview that reports what the camera's auto-exposure chose (exposure time, aperture, ISO, AE state), with an adjustable centre metering area and an option to freeze it.
-- [`LightCameraExposureMeter`](sdk/client/src/main/kotlin/com/thelightphone/sdk/LightCameraExposureMeter.kt) (`sdk/client`): the tool-facing wrapper that handles the camera permission.
+- [`LightCameraPreview`](sdk/ui/src/main/kotlin/com/thelightphone/sdk/ui/LightCamera.kt) (`sdk/ui`): a camera preview that reports what the camera's auto-exposure chose (exposure time, aperture, ISO), with an adjustable centre metering area, and takes photos.
+- [`LightCamera`](sdk/client/src/main/kotlin/com/thelightphone/sdk/LightClientUiUtils.kt) (`sdk/client`): the tool-facing wrapper that handles the camera permission.
 
 Light's build server compiles tools against the released SDK, so the tool can't be submitted to the Light Tool Library until something like this exists upstream. See [lightphone/light-sdk#256](https://github.com/lightphone/light-sdk/issues/256) for the discussion about camera access for tools.
 
