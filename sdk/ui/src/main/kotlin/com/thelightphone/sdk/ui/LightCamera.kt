@@ -57,6 +57,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.math.max
 
@@ -80,21 +81,20 @@ class LightCameraPhoto(
 
 /** Takes photos and preview frames from the [LightCameraPreview] it's passed to, while it's showing. */
 class LightCameraController {
-    internal var photoTaker: (suspend (Int?) -> LightCameraPhoto?)? = null
-    internal var frameGrabber: (() -> ImageBitmap?)? = null
+    internal var session: CameraSession? = null
 
     /**
      * What the preview shows right now, at its size on screen. Much quicker than [takePhoto].
      * Returns null if the preview isn't showing the camera yet.
      */
-    fun previewFrame(): ImageBitmap? = frameGrabber?.invoke()
+    fun previewFrame(): ImageBitmap? = session?.previewFrame()
 
     /**
      * Takes a photo at the camera's full resolution, or scaled down so that neither side is
      * longer than [maxSize] pixels. Returns null if the camera isn't running or the photo
      * fails.
      */
-    suspend fun takePhoto(maxSize: Int? = null): LightCameraPhoto? = photoTaker?.invoke(maxSize)
+    suspend fun takePhoto(maxSize: Int? = null): LightCameraPhoto? = session?.takePhoto(maxSize)
 }
 
 /**
@@ -197,19 +197,9 @@ private fun CameraView(
             onExposure = { onExposureState.value?.invoke(it) },
             onBound = { camera = it },
         )
-        val photoTaker: suspend (Int?) -> LightCameraPhoto? = session::takePhoto
-        val frameGrabber: () -> ImageBitmap? = {
-            if (previewView.previewStreamState.value == PreviewView.StreamState.STREAMING) {
-                previewView.bitmap?.asImageBitmap()
-            } else {
-                null
-            }
-        }
-        controller?.photoTaker = photoTaker
-        controller?.frameGrabber = frameGrabber
+        controller?.session = session
         onDispose {
-            if (controller?.photoTaker === photoTaker) controller.photoTaker = null
-            if (controller?.frameGrabber === frameGrabber) controller.frameGrabber = null
+            if (controller?.session === session) controller.session = null
             session.close()
             camera = null
         }
@@ -240,14 +230,14 @@ private fun applyMeteringArea(camera: Camera, size: Float?) {
 
 private const val EXPOSURE_INTERVAL_MILLIS = 200L
 private const val PHOTO_EXPOSURE_WAIT_MILLIS = 500L
-private const val RECENT_EXPOSURES = 60
+private const val RECENT_PHOTO_EXPOSURES = 8
 
 /** CameraX use cases for one [CameraView], bound to [lifecycleOwner] until [close]. */
 @OptIn(ExperimentalCamera2Interop::class, ExperimentalCameraProviderConfiguration::class)
-private class CameraSession(
+internal class CameraSession(
     context: Context,
     private val lifecycleOwner: LifecycleOwner,
-    previewView: PreviewView,
+    private val previewView: PreviewView,
     takesPhotos: Boolean,
     private val onExposure: (LightCameraExposure) -> Unit,
     private val onBound: (Camera) -> Unit,
@@ -262,10 +252,10 @@ private class CameraSession(
     /** Used when capture results leave out the aperture, as fixed-aperture cameras may. */
     @Volatile private var fixedAperture: Float? = null
 
-    /** Exposures of recent captures by sensor timestamp, to match photos with. */
-    private val recentExposures = object : LinkedHashMap<Long, LightCameraExposure>() {
+    /** Exposures of recent photos by sensor timestamp, to match the images with. */
+    private val photoExposures = object : LinkedHashMap<Long, LightCameraExposure>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, LightCameraExposure>) =
-            size > RECENT_EXPOSURES
+            size > RECENT_PHOTO_EXPOSURES
     }
 
     init {
@@ -363,11 +353,21 @@ private class CameraSession(
             request: CaptureRequest,
             result: TotalCaptureResult,
         ) {
+            // This also sees the preview's frames; only photos are needed.
+            val intent = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT)
+            if (intent != CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE) return
             val timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
             val exposure = exposureOf(result) ?: return
-            synchronized(recentExposures) { recentExposures[timestamp] = exposure }
+            synchronized(photoExposures) { photoExposures[timestamp] = exposure }
         }
     }
+
+    fun previewFrame(): ImageBitmap? =
+        if (previewView.previewStreamState.value == PreviewView.StreamState.STREAMING) {
+            previewView.bitmap?.asImageBitmap()
+        } else {
+            null
+        }
 
     suspend fun takePhoto(maxSize: Int?): LightCameraPhoto? {
         val capture = imageCapture ?: return null
@@ -386,29 +386,41 @@ private class CameraSession(
                 },
             )
         } ?: return null
-        val timestamp = image.imageInfo.timestamp
-        val bitmap = withContext(Dispatchers.Default) { image.use { decodePhoto(it, maxSize) } } ?: return null
-        return LightCameraPhoto(bitmap.asImageBitmap(), photoExposure(timestamp))
+        // Copied out so the camera's buffer is freed before the slow decode.
+        val jpeg = image.use { copyJpeg(it) } ?: return null
+        val bitmap = withContext(Dispatchers.Default) { jpeg.decode(maxSize) } ?: return null
+        return LightCameraPhoto(bitmap.asImageBitmap(), photoExposure(jpeg.timestamp))
     }
 
     /** The photo's capture result can arrive after the image itself. */
-    private suspend fun photoExposure(timestamp: Long): LightCameraExposure? {
-        val deadline = SystemClock.elapsedRealtime() + PHOTO_EXPOSURE_WAIT_MILLIS
-        while (true) {
-            synchronized(recentExposures) { recentExposures[timestamp] }?.let { return it }
-            if (SystemClock.elapsedRealtime() >= deadline) return null
-            delay(50)
+    private suspend fun photoExposure(timestamp: Long): LightCameraExposure? =
+        withTimeoutOrNull(PHOTO_EXPOSURE_WAIT_MILLIS) {
+            var exposure = synchronized(photoExposures) { photoExposures[timestamp] }
+            while (exposure == null) {
+                delay(50)
+                exposure = synchronized(photoExposures) { photoExposures[timestamp] }
+            }
+            exposure
         }
-    }
 }
 
-/** Decodes a JPEG [image] upright, scaled down to fit [maxSize] if given. */
-private fun decodePhoto(image: ImageProxy, maxSize: Int?): Bitmap? {
+private class JpegPhoto(
+    val bytes: ByteArray,
+    val width: Int,
+    val height: Int,
+    val rotation: Int,
+    val timestamp: Long,
+)
+
+private fun copyJpeg(image: ImageProxy): JpegPhoto? {
     val buffer = image.planes.firstOrNull()?.buffer ?: return null
     val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    val longest = max(bounds.outWidth, bounds.outHeight)
+    return JpegPhoto(bytes, image.width, image.height, image.imageInfo.rotationDegrees, image.imageInfo.timestamp)
+}
+
+/** Decodes the photo upright, scaled down to fit [maxSize] if given. */
+private fun JpegPhoto.decode(maxSize: Int?): Bitmap? {
+    val longest = max(width, height)
     if (longest <= 0) return null
     var sampleSize = 1
     if (maxSize != null) {
@@ -419,7 +431,6 @@ private fun decodePhoto(image: ImageProxy, maxSize: Int?): Bitmap? {
         BitmapFactory.Options().apply { inSampleSize = sampleSize },
     ) ?: return null
     val scale = if (maxSize == null) 1f else minOf(1f, maxSize.toFloat() / max(decoded.width, decoded.height))
-    val rotation = image.imageInfo.rotationDegrees
     if (scale == 1f && rotation == 0) return decoded
     val matrix = Matrix().apply {
         postScale(scale, scale)
